@@ -1,0 +1,130 @@
+import os
+import shutil
+import uuid
+
+import yt_dlp
+from celery import Celery
+from fastapi import HTTPException, UploadFile
+from src.core.config import settings
+
+from shared.utils.state_manager import task_state_manager
+
+# Initialize a simple Celery client for sending tasks
+celery_client = Celery(
+    "vito_backend",
+    broker=settings.CELERY_BROKER_URL,
+    backend=settings.CELERY_RESULT_BACKEND,
+)
+
+
+class VideoService:
+    def __init__(self):
+        self.upload_dir = settings.UPLOAD_DIR
+        os.makedirs(self.upload_dir, exist_ok=True)
+
+    async def save_video(self, file: UploadFile) -> str:
+        """
+        Saves the uploaded video file to the shared volume.
+        Returns the absolute file path.
+        """
+        try:
+            # Generate unique filename
+            file_ext = os.path.splitext(file.filename)[1]
+            if not file_ext:
+                file_ext = ".mp4"  # Default
+
+            unique_name = f"{uuid.uuid4()}{file_ext}"
+            file_path = os.path.join(self.upload_dir, unique_name)
+
+            # Save file
+            with open(file_path, "wb") as buffer:
+                shutil.copyfileobj(file.file, buffer)
+
+            return file_path
+        except Exception as e:
+            raise HTTPException(
+                status_code=500, detail=f"Failed to save video: {str(e)}"
+            )
+
+    def download_from_url(self, url: str) -> str:
+        """
+        Downloads video from a given URL using yt-dlp.
+        Returns the absolute file path.
+        """
+        try:
+            unique_name = f"{uuid.uuid4()}"
+            output_template = os.path.join(self.upload_dir, f"{unique_name}.%(ext)s")
+
+            ydl_opts = {
+                "outtmpl": output_template,
+                "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",  # Prefer mp4
+                "noplaylist": True,
+                "quiet": True,
+            }
+
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+                filename = ydl.prepare_filename(info)
+                return filename
+
+        except Exception as e:
+            raise HTTPException(
+                status_code=400, detail=f"Failed to download from URL: {str(e)}"
+            )
+
+    def trigger_processing(
+        self, file_path: str, options: dict = None, source_info: dict = None
+    ) -> str:
+        """
+        Triggers the Celery task for video processing.
+        Returns the Task ID.
+        """
+        try:
+            # task_name must match the one defined in worker
+            # NOTE: We force a specific task_id to match our state manager if needed,
+            # but usually Celery generates one.
+            # Strategy: Let Celery generate ID -> Init State with that ID.
+
+            # Send task
+            task = celery_client.send_task(
+                "process_video_task", args=[file_path, options]
+            )
+            task_id = str(task.id)
+
+            # Init State in File Store
+            task_state_manager.init_task(
+                task_id,
+                metadata={
+                    "file_path": file_path,
+                    "options": options,
+                    "source": source_info or {},
+                },
+            )
+
+            return task_id
+        except Exception as e:
+            raise HTTPException(
+                status_code=500, detail=f"Failed to queue task: {str(e)}"
+            )
+
+    def cancel_task(self, task_id: str):
+        """
+        Cancels a running Celery task.
+        """
+        try:
+            # Revoke task (terminate=True sends signal to kill the worker process for this task)
+            celery_client.control.revoke(task_id, terminate=True)
+
+            # Update state manually to cancelled
+            task_state_manager.update_state(
+                task_id, {"status": "cancelled", "error": "Cancelled by user"}
+            )
+
+            return True
+        except Exception as e:
+            raise HTTPException(
+                status_code=500, detail=f"Failed to cancel task: {str(e)}"
+            )
+
+
+video_service = VideoService()

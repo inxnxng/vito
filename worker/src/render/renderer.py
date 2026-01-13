@@ -1,0 +1,159 @@
+import logging
+import os
+from typing import Any, Dict, List, Optional
+
+from moviepy.editor import VideoFileClip, concatenate_videoclips
+from moviepy.video.fx.all import crop
+
+logger = logging.getLogger(__name__)
+
+
+class VideoRenderer:
+    def __init__(self, output_dir: str = "/app/output"):
+        self.output_dir = output_dir
+        os.makedirs(self.output_dir, exist_ok=True)
+
+    def _process_clip(
+        self,
+        video_path: str,
+        highlight: Dict[str, Any],
+        tracking_data: Optional[List[Dict[str, Any]]],
+    ):
+        """
+        Internal helper: creates a processed (cropped/resized) subclip object.
+        Caller is responsible for closing the clip.
+        """
+        start_time = highlight["start"]
+        end_time = highlight["end"]
+
+        # Load the subclip
+        clip = VideoFileClip(video_path).subclip(start_time, end_time)
+
+        # Original dimensions
+        w, h = clip.size
+        logger.info(f"Clip size: {w}x{h}, Duration: {clip.duration}")
+
+        if w == 0 or h == 0:
+            logger.error("Invalid video dimensions (w=0 or h=0).")
+            # Fallback to dummy clip or raise error?
+            # Raising error will be caught by workflow
+            raise ValueError("Invalid video dimensions")
+
+        target_ratio = 9 / 16
+
+        # Calculate crop width and height for 9:16
+        # Avoid potential zero division if h is zero (handled above, but valid ratio check)
+        current_ratio = w / h
+
+        if current_ratio > target_ratio:
+            # Video is wider than 9:16 (typical)
+            new_h = h
+            new_w = h * target_ratio
+        else:
+            # Video is taller than 9:16 (rare)
+            new_w = w
+            new_h = w / target_ratio
+
+        # Determine center point for cropping
+        avg_x, avg_y = 0.5, 0.5
+        if (
+            tracking_data
+            and isinstance(tracking_data, list)
+            and len(tracking_data) > 0
+        ):
+            try:
+                avg_x = sum([d.get("center_x", 0.5) for d in tracking_data]) / len(
+                    tracking_data
+                )
+                avg_y = sum([d.get("center_y", 0.5) for d in tracking_data]) / len(
+                    tracking_data
+                )
+            except ZeroDivisionError:
+                # Should be impossible due to len check, but safe guard
+                avg_x, avg_y = 0.5, 0.5
+            except Exception as e:
+                logger.warning(
+                    f"Error calculating tracking average: {e}. Defaulting to center."
+                )
+                avg_x, avg_y = 0.5, 0.5
+
+        center_x = avg_x * w
+        center_y = avg_y * h
+
+        logger.info(
+            f"Cropping at center ({center_x}, {center_y}) to size {new_w}x{new_h}"
+        )
+
+        # Final crop execution
+        final_clip = crop(
+            clip, width=new_w, height=new_h, x_center=center_x, y_center=center_y
+        )
+
+        # Resize to standard shorts size if needed (e.g., 1080x1920)
+        final_clip = final_clip.resize(height=1920) if new_h < 1920 else final_clip
+
+        return final_clip
+
+    def render_short(
+        self,
+        video_path: str,
+        highlight: Dict[str, Any],
+        tracking_data: Optional[List[Dict[str, Any]]],
+        output_filename: str,
+    ) -> str:
+        """
+        Crops and renders a single short video.
+        """
+        output_path = os.path.join(self.output_dir, output_filename)
+        logger.info(
+            f"Rendering short: {highlight['start']}-{highlight['end']}s -> {output_path}"
+        )
+
+        final_clip = self._process_clip(video_path, highlight, tracking_data)
+
+        # Write file
+        final_clip.write_videofile(
+            output_path, codec="libx264", audio_codec="aac", fps=30
+        )
+
+        final_clip.close()
+        return output_path
+
+    def render_combined(
+        self,
+        video_path: str,
+        configs: List[Dict[str, Any]],
+        output_filename: str,
+    ) -> str:
+        """
+        Concatenates multiple processed clips into one summary video.
+        configs: List of dicts, each containing {"highlight": ..., "tracking_data": ...}
+        """
+        output_path = os.path.join(self.output_dir, output_filename)
+        logger.info(
+            f"Rendering combined summary ({len(configs)} clips) -> {output_path}"
+        )
+
+        clips = []
+        try:
+            for config in configs:
+                clip = self._process_clip(
+                    video_path, config["highlight"], config["tracking_data"]
+                )
+                clips.append(clip)
+
+            if not clips:
+                return None
+
+            final_concat = concatenate_videoclips(clips, method="compose")
+
+            final_concat.write_videofile(
+                output_path, codec="libx264", audio_codec="aac", fps=30
+            )
+            final_concat.close()
+        finally:
+            # Ensure all subclips are closed
+            for c in clips:
+                c.close()
+
+        return output_path

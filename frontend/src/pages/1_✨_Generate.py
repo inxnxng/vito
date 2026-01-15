@@ -40,6 +40,8 @@ TRANS = {
         "go_gallery": "🖼️ 완료! 갤러리에서 확인하기",
         "smart_crop": "스마트 크롭 (얼굴 추적)",
         "smart_crop_help": "AI가 화자의 얼굴을 추적하여 9:16 화면 중앙에 배치합니다.",
+        "add_subtitles": "자막 추가",
+        "add_subtitles_help": "영상에 자막을 자동으로 생성하여 추가합니다.",
         "model_sec": "🤖 AI 모델 설정",
         "model_label": "생성 모델 선택",
         "dl_hint": "새로운 모델 다운로드는 [설정 페이지](/Settings#ai-llm)에서 가능합니다.",
@@ -69,6 +71,8 @@ TRANS = {
         "go_gallery": "🖼️ Done! View in Gallery",
         "smart_crop": "Smart Crop (Face Tracking)",
         "smart_crop_help": "Automatically center the speaker's face in 9:16 ratio.",
+        "add_subtitles": "Add Subtitles",
+        "add_subtitles_help": "Automatically generate and burn subtitles into the video.",
         "model_sec": "🤖 AI Model Settings",
         "model_label": "Select Generation Model",
         "dl_hint": "To download new models, please visit the [Settings page](/Settings#ai-llm).",
@@ -89,6 +93,7 @@ selected_model = st.session_state.selected_model
 min_duration = st.session_state.get("min_duration", 30)
 target_duration_pct = st.session_state.get("target_duration_pct", 33) / 100.0
 use_smart_crop = st.session_state.get("use_smart_crop", False)
+add_subtitles = st.session_state.get("add_subtitles", False)
 
 # --- Tabs ---
 tabs = st.tabs([T["tab_upload"], T["tab_settings"], T["tab_status"]])
@@ -112,6 +117,7 @@ with tab_upload:
                 try:
                     opts = {
                         "use_smart_crop": use_smart_crop,
+                        "add_subtitles": add_subtitles,
                         "model_name": selected_model,
                         "min_duration": min_duration,
                         "target_duration_percentage": target_duration_pct,
@@ -125,9 +131,6 @@ with tab_upload:
                     )
                     if res.status_code == 200:
                         st.session_state.task_id = res.json()["task_id"]
-                        st.success(
-                            f"✅ {T['started'].format(id=st.session_state.task_id)}"
-                        )
                         st.info(f"👉 {T['tab_status']} 탭에서 진행 상황을 확인하세요!")
                         st.toast(f"Task Started: {st.session_state.task_id}")
                     else:
@@ -141,6 +144,7 @@ with tab_upload:
                 try:
                     opts = {
                         "use_smart_crop": use_smart_crop,
+                        "add_subtitles": add_subtitles,
                         "model_name": selected_model,
                         "min_duration": min_duration,
                         "target_duration_percentage": target_duration_pct,
@@ -188,6 +192,9 @@ with tab_settings:
         with col_opts1:
             st.session_state.use_smart_crop = st.checkbox(
                 T["smart_crop"], value=True, help=T["smart_crop_help"]
+            )
+            st.session_state.add_subtitles = st.checkbox(
+                T["add_subtitles"], value=False, help=T["add_subtitles_help"]
             )
         with col_opts2:
             target_pct_val = st.slider("Target Length (% of video)", 10, 50, 33, 5)

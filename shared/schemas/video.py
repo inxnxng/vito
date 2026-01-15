@@ -14,6 +14,7 @@ class ProcessingStatus(str, Enum):
 
 class VideoProcessOptions(BaseModel):
     use_smart_crop: bool = True
+    add_subtitles: bool = False
     model_name: str = "llama3"  # Default model
     min_duration: int = 30  # Minimum video duration in seconds
     target_duration_percentage: float = 0.33  # Default 1/3 of original duration

@@ -109,7 +109,7 @@ class LLMService:
 
             highlights_data = result.get("highlights", [])
             highlights = []
-            
+
             # Sort by start time first
             highlights_data.sort(key=lambda x: float(x.get("start", 0)))
 
@@ -117,16 +117,22 @@ class LLMService:
                 try:
                     start = float(h["start"])
                     end = float(h["end"])
-                    
+
                     # Overlap Check
                     if highlights and start < highlights[-1].end:
-                        logger.warning(f"Overlap detected: {start}-{end} overlaps with previous {highlights[-1].end}. Adjusting...")
+                        logger.warning(
+                            f"Overlap detected: {start}-{end} overlaps with previous {highlights[-1].end}. Adjusting..."
+                        )
                         # Option 1: Skip if overlap is significant
                         # Option 2: Merge?
                         # Option 3: Adjust start time (Simple approach)
-                        start = highlights[-1].end + 0.1 # Add small buffer
-                        if start >= end - 5: # If adjustment makes it too short (<5s), skip
-                            logger.warning("Skipping segment due to overlap adjustment making it too short.")
+                        start = highlights[-1].end + 0.1  # Add small buffer
+                        if (
+                            start >= end - 5
+                        ):  # If adjustment makes it too short (<5s), skip
+                            logger.warning(
+                                "Skipping segment due to overlap adjustment making it too short."
+                            )
                             continue
 
                     highlights.append(

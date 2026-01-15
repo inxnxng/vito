@@ -22,7 +22,7 @@ async def upload_video(file: UploadFile = File(...), options: str = Form("{}")):
     """
     Upload a video file and start processing.
     """
-    if not file.content_type.startswith("video/"):
+    if file.content_type and not file.content_type.startswith("video/"):
         raise HTTPException(status_code=400, detail="File must be a video.")
 
     try:

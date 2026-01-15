@@ -2,7 +2,12 @@ import logging
 import os
 from typing import Any, Dict, List, Optional
 
-from moviepy.editor import VideoFileClip, concatenate_videoclips
+from moviepy.editor import (
+    CompositeVideoClip,
+    TextClip,
+    VideoFileClip,
+    concatenate_videoclips,
+)
 from moviepy.video.fx.all import crop
 
 logger = logging.getLogger(__name__)
@@ -56,11 +61,7 @@ class VideoRenderer:
 
         # Determine center point for cropping
         avg_x, avg_y = 0.5, 0.5
-        if (
-            tracking_data
-            and isinstance(tracking_data, list)
-            and len(tracking_data) > 0
-        ):
+        if tracking_data and isinstance(tracking_data, list) and len(tracking_data) > 0:
             try:
                 avg_x = sum([d.get("center_x", 0.5) for d in tracking_data]) / len(
                     tracking_data
@@ -94,12 +95,70 @@ class VideoRenderer:
 
         return final_clip
 
+    def _create_subtitle_clips(
+        self,
+        subtitles: List[Dict[str, Any]],
+        clip_start: float,
+        clip_end: float,
+        video_size: tuple,
+    ) -> List[TextClip]:
+        """
+        Generates TextClips for subtitles within the clip range.
+        """
+        subtitle_clips = []
+        w, h = video_size
+
+        # Font settings - adjustable
+        fontsize = int(h * 0.05)  # 5% of height
+
+        for sub in subtitles:
+            # Check overlap
+            if sub["end"] < clip_start or sub["start"] > clip_end:
+                continue
+
+            # Calculate relative start/end
+            start = max(0, sub["start"] - clip_start)
+            end = min(clip_end - clip_start, sub["end"] - clip_start)
+            duration = end - start
+
+            if duration <= 0:
+                continue
+
+            try:
+                # Create TextClip
+                txt_clip = (
+                    TextClip(
+                        sub["text"],
+                        fontsize=fontsize,
+                        color="white",
+                        font="Arial",
+                        stroke_color="black",
+                        stroke_width=2,
+                        method="caption",
+                        size=(int(w * 0.9), None),  # 90% width, auto height
+                        align="center",
+                    )
+                    .set_position(("center", "bottom"))
+                    .set_start(start)
+                    .set_duration(duration)
+                )
+                subtitle_clips.append(txt_clip)
+            except Exception as e:
+                logger.warning(
+                    f"Failed to create TextClip for subtitle '{sub['text']}': {e}"
+                )
+                # Likely ImageMagick missing or font issue
+                continue
+
+        return subtitle_clips
+
     def render_short(
         self,
         video_path: str,
         highlight: Dict[str, Any],
         tracking_data: Optional[List[Dict[str, Any]]],
         output_filename: str,
+        subtitles: Optional[List[Dict[str, Any]]] = None,
     ) -> str:
         """
         Crops and renders a single short video.
@@ -110,6 +169,13 @@ class VideoRenderer:
         )
 
         final_clip = self._process_clip(video_path, highlight, tracking_data)
+
+        if subtitles:
+            txt_clips = self._create_subtitle_clips(
+                subtitles, highlight["start"], highlight["end"], final_clip.size
+            )
+            if txt_clips:
+                final_clip = CompositeVideoClip([final_clip] + txt_clips)
 
         # Write file
         final_clip.write_videofile(
@@ -124,6 +190,7 @@ class VideoRenderer:
         video_path: str,
         configs: List[Dict[str, Any]],
         output_filename: str,
+        subtitles: Optional[List[Dict[str, Any]]] = None,
     ) -> str:
         """
         Concatenates multiple processed clips into one summary video.
@@ -140,6 +207,17 @@ class VideoRenderer:
                 clip = self._process_clip(
                     video_path, config["highlight"], config["tracking_data"]
                 )
+
+                if subtitles:
+                    txt_clips = self._create_subtitle_clips(
+                        subtitles,
+                        config["highlight"]["start"],
+                        config["highlight"]["end"],
+                        clip.size,
+                    )
+                    if txt_clips:
+                        clip = CompositeVideoClip([clip] + txt_clips)
+
                 clips.append(clip)
 
             if not clips:

@@ -60,3 +60,25 @@ class WhisperService:
             f"Transcription complete. Language: {info.language}, Probability: {info.language_probability}"
         )
         return result
+
+    def generate_srt(self, segments: List[Dict[str, Any]]) -> str:
+        """
+        Converts a list of transcript segments to SRT format.
+        """
+        srt_content = ""
+        for i, segment in enumerate(segments, start=1):
+            start = self._format_timestamp(segment["start"])
+            end = self._format_timestamp(segment["end"])
+            text = segment["text"]
+            srt_content += f"{i}\n{start} --> {end}\n{text}\n\n"
+        return srt_content
+
+    def _format_timestamp(self, seconds: float) -> str:
+        """
+        Formats seconds into HH:MM:SS,mmm format for SRT.
+        """
+        millis = int((seconds - int(seconds)) * 1000)
+        hours = int(seconds // 3600)
+        minutes = int((seconds % 3600) // 60)
+        secs = int(seconds % 60)
+        return f"{hours:02}:{minutes:02}:{secs:02},{millis:03}"

@@ -57,9 +57,12 @@ class VideoService:
 
             ydl_opts = {
                 "outtmpl": output_template,
-                "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",  # Prefer mp4
+                "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
                 "noplaylist": True,
                 "quiet": True,
+                "http_headers": {
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/58.0.3029.110 Safari/537.36"
+                },
             }
 
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:

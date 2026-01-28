@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import time
 
 import requests
@@ -32,6 +33,10 @@ TRANS = {
         "file_label": "영상 파일 선택",
         "url_label": "영상 URL 입력",
         "gen_btn": "숏폼 생성 시작",
+        "dl_btn": "⬇️ 영상만 다운로드",
+        "dl_info": "URL에서 영상을 다운로드하여 바로 저장합니다.",
+        "dl_success": "다운로드 준비 완료!",
+        "dl_spinner": "다운로드 중...",
         "status_header": "실시간 진행 상태",
         "queue_header": "대기열 관리",
         "uploading": "업로드 중...",
@@ -63,6 +68,10 @@ TRANS = {
         "file_label": "Choose video file",
         "url_label": "Enter Video URL",
         "gen_btn": "Start Generation",
+        "dl_btn": "⬇️ Download Only",
+        "dl_info": "Directly download and save the video from the URL.",
+        "dl_success": "Download ready!",
+        "dl_spinner": "Downloading...",
         "status_header": "Live Status",
         "queue_header": "Queue Management",
         "uploading": "Uploading...",
@@ -139,29 +148,63 @@ with tab_upload:
                     st.error(str(e))
     else:
         url_in = st.text_input(T["url_label"])
-        if url_in and st.button(T["gen_btn"], key="btn_url"):
-            with st.spinner(T["requesting"]):
-                try:
-                    opts = {
-                        "use_smart_crop": use_smart_crop,
-                        "add_subtitles": add_subtitles,
-                        "model_name": selected_model,
-                        "min_duration": min_duration,
-                        "target_duration_percentage": target_duration_pct,
-                    }
-                    payload = {"url": url_in, "options": opts}
-                    res = requests.post(f"{API_VIDEO_URL}/upload-url", json=payload)
-                    if res.status_code == 200:
-                        st.session_state.task_id = res.json()["task_id"]
-                        st.success(
-                            f"✅ {T['started'].format(id=st.session_state.task_id)}"
+        if url_in:
+            col1, col2 = st.columns(2)
+            if col1.button(T["gen_btn"], key="btn_url"):
+                with st.spinner(T["requesting"]):
+                    try:
+                        opts = {
+                            "use_smart_crop": use_smart_crop,
+                            "add_subtitles": add_subtitles,
+                            "model_name": selected_model,
+                            "min_duration": min_duration,
+                            "target_duration_percentage": target_duration_pct,
+                        }
+                        payload = {"url": url_in, "options": opts}
+                        res = requests.post(f"{API_VIDEO_URL}/upload-url", json=payload)
+                        if res.status_code == 200:
+                            st.session_state.task_id = res.json()["task_id"]
+                            st.success(
+                                f"✅ {T['started'].format(id=st.session_state.task_id)}"
+                            )
+                            st.info(
+                                f"👉 {T['tab_status']} 탭에서 진행 상황을 확인하세요!"
+                            )
+                            st.toast(f"Task Started: {st.session_state.task_id}")
+                        else:
+                            st.error(res.text)
+                    except Exception as e:
+                        st.error(str(e))
+
+            if col2.button(T["dl_btn"], key="btn_dl"):
+                st.info(T["dl_info"])
+                with st.spinner(T["dl_spinner"]):
+                    try:
+                        payload = {"url": url_in}
+                        res = requests.post(
+                            f"{API_VIDEO_URL}/download-url", json=payload
                         )
-                        st.info(f"👉 {T['tab_status']} 탭에서 진행 상황을 확인하세요!")
-                        st.toast(f"Task Started: {st.session_state.task_id}")
-                    else:
-                        st.error(res.text)
-                except Exception as e:
-                    st.error(str(e))
+                        if res.status_code == 200:
+                            # Extract filename from header
+                            cd = res.headers.get("content-disposition")
+                            fname = "downloaded_video.mp4"
+                            if cd:
+                                search = re.search('filename="([^"]+)"', cd)
+                                if search:
+                                    fname = search.group(1)
+
+                            st.success(T["dl_success"])
+                            st.download_button(
+                                label="📥 " + fname,
+                                data=res.content,
+                                file_name=fname,
+                                mime="video/mp4",
+                            )
+                        else:
+                            st.error(res.text)
+                    except Exception as e:
+                        st.error(e)
+
 
 # --- Settings Tab ---
 with tab_settings:

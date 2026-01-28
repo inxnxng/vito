@@ -46,6 +46,12 @@ class VideoUrlRequest(BaseModel):
     options: Optional[VideoProcessOptions] = None
 
 
+class TranscriptSegment(BaseModel):
+    start: float
+    end: float
+    text: str
+
+
 class TaskSteps(BaseModel):
     upload: str = "pending"
     stt: str = "pending"
@@ -61,6 +67,7 @@ class TaskResult(BaseModel):
     steps: TaskSteps = TaskSteps()
     logs: List[str] = []  # Added for real-time logs
     highlights: Optional[List[HighlightInterval]] = None
+    transcript: Optional[List[TranscriptSegment]] = None
     output_files: Optional[List[str]] = None
     candidates: Optional[List[Candidate]] = None
     error: Optional[str] = None

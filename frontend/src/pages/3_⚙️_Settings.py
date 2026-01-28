@@ -68,6 +68,16 @@ st.divider()
 # 3. LLM Settings
 st.subheader(T["llm_sec"])
 
+# Fetch saved model from backend
+saved_model = None
+try:
+    response = requests.get(f"{API_URL}/api/v1/settings/llm_model")
+    if response.status_code == 200:
+        saved_model = response.json().get("model_name")
+except Exception as e:
+    st.error(f"Error fetching saved model: {e}")
+
+
 available_models = ["llama3"]
 try:
     models_res = requests.get(API_MODELS_URL)
@@ -76,11 +86,35 @@ try:
 except Exception:
     pass
 
+# Determine the default index for the selectbox
+default_index = 0
+if saved_model and saved_model in available_models:
+    default_index = available_models.index(saved_model)
+elif "llama3" in available_models:
+    default_index = available_models.index("llama3")
+
 selected_model = st.selectbox(
-    T["model_sel"], available_models, index=0 if "llama3" in available_models else 0
+    T["model_sel"], available_models, index=default_index, key="llm_model_selector"
 )
 # Store selected model in session state so other pages can use it
 st.session_state.selected_model = selected_model
+
+# Check if the selected model has changed from the last saved state
+if (
+    "last_saved_llm_model" not in st.session_state
+    or st.session_state.last_saved_llm_model != selected_model
+):
+    try:
+        save_res = requests.post(
+            f"{API_URL}/api/v1/settings/llm_model", json={"model_name": selected_model}
+        )
+        if save_res.status_code == 200:
+            st.session_state.last_saved_llm_model = selected_model
+            st.success(f"LLM model saved as {selected_model}")
+        else:
+            st.error(f"Failed to save LLM model setting: {save_res.text}")
+    except Exception as e:
+        st.error(f"Error saving LLM model setting: {e}")
 
 new_model = st.text_input(T["pull_new"])
 if st.button(T["pull_btn"]):

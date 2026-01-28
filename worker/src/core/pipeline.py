@@ -144,6 +144,9 @@ class VideoProcessingPipeline:
             with open(srt_path, "w") as f:
                 f.write(srt_content)
 
+            task_state_manager.update_state(
+                self.task_id, {"transcript": self.transcript}
+            )
             task_state_manager.update_step(self.task_id, "stt", "completed")
             task_state_manager.update_state(self.task_id, {"progress": 25})
             task_state_manager.add_log(
@@ -335,6 +338,7 @@ class VideoProcessingPipeline:
                 "status": "completed",
                 "output_files": self.output_files,
                 "candidates": self.candidates,
+                "transcript": self.transcript,
             },
         )
         task_state_manager.add_log(self.task_id, "All steps completed successfully.")
@@ -344,6 +348,7 @@ class VideoProcessingPipeline:
             "video_id": self.task_id,
             "status": "completed",
             "highlights": [h.dict() for h in self.highlights],
+            "transcript": self.transcript,
             "output_files": self.output_files,
             "candidates": self.candidates,
         }

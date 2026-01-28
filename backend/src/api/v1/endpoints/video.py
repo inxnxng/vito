@@ -3,15 +3,12 @@ import os
 
 from celery.result import AsyncResult
 from fastapi import APIRouter, Body, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from src.services.video_service import celery_client, video_service
 
-from shared.schemas.video import (
-    ProcessingStatus,
-    TaskResult,
-    VideoUploadResponse,
-    VideoUrlRequest,
-)
+from shared.schemas.video import (ProcessingStatus, TaskResult,
+                                  VideoUploadResponse, VideoUrlRequest)
 from shared.utils.state_manager import task_state_manager
 
 router = APIRouter()
@@ -69,6 +66,21 @@ async def upload_video_url(request: VideoUrlRequest = Body(...)):
         filename=request.url,
         message="Video downloaded from URL and processing started.",
     )
+
+
+@router.post("/download-url")
+async def download_video_url(request: VideoUrlRequest = Body(...)):
+    """
+    Provide a URL and get the video file back.
+    """
+    try:
+        file_path = video_service.download_from_url(request.url)
+        filename = os.path.basename(file_path)
+        return FileResponse(
+            path=file_path, media_type="application/octet-stream", filename=filename
+        )
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.get("/queue", response_model=dict)
@@ -182,22 +194,22 @@ def get_status(task_id: str):
             except Exception:
                 pass
 
-        return TaskResult(
-            video_id=task_id,
-            status=state["status"],
-            progress=state["progress"],
-            steps=state["steps"],
-            logs=state.get("logs", []),
-            highlights=None,  # Populate if available in state or separate file
-            output_files=state.get("metadata", {}).get("output_files")
-            or state.get("output_files"),
-            candidates=candidates,
-            error=state["error"],
-            created_at=state["created_at"],
-            updated_at=state["updated_at"],
-            queue_position=queue_pos,
-        )
-
+                return TaskResult(
+                    video_id=task_id,
+                    status=state["status"],
+                    progress=state["progress"],
+                    steps=state["steps"],
+                    logs=state.get("logs", []),
+                    highlights=None,  # Populate if available in state or separate file
+                    transcript=state.get("transcript"),
+                    output_files=state.get("metadata", {}).get("output_files")
+                    or state.get("output_files"),
+                    candidates=candidates,
+                    error=state["error"],
+                    created_at=state["created_at"],
+                    updated_at=state["updated_at"],
+                    queue_position=queue_pos,
+                )
     # 2. Fallback to Celery Result Backend if file not found (e.g. cleared or old)
     task_result = AsyncResult(task_id, app=celery_client)
     status = ProcessingStatus.PENDING

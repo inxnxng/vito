@@ -34,6 +34,7 @@ TRANS = {
         "page": "페이지",
         "tab_result": "🎥 결과물 확인",
         "tab_details": "📄 상세 정보 & 로그",
+        "tab_transcript": "📝 자막 스크립트",
         "download_video": "영상 다운로드",
         "download_srt": "자막 다운로드",
         "created_at": "생성일",
@@ -60,6 +61,7 @@ TRANS = {
         "page": "Page",
         "tab_result": "🎥 Results",
         "tab_details": "📄 Details & Logs",
+        "tab_transcript": "📝 Transcript",
         "download_video": "Download Video",
         "download_srt": "Download SRT",
         "created_at": "Created At",
@@ -91,6 +93,13 @@ def get_status_icon(status):
     if status == "processing":
         return "🔵"
     return "⚪"
+
+
+def format_timestamp(seconds: float) -> str:
+    """Formats seconds into MM:SS."""
+    minutes = int(seconds // 60)
+    secs = int(seconds % 60)
+    return f"{minutes:02}:{secs:02}"
 
 
 # --- Main Layout ---
@@ -213,7 +222,9 @@ else:
 
             # Content Tabs
             if status == "completed":
-                tab_res, tab_det = st.tabs([T["tab_result"], T["tab_details"]])
+                tab_res, tab_transcript, tab_det = st.tabs(
+                    [T["tab_result"], T["tab_transcript"], T["tab_details"]]
+                )
 
                 with tab_res:
                     # 1. Original Video

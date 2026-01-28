@@ -2,12 +2,8 @@ import logging
 import os
 from typing import Any, Dict, List, Optional
 
-from moviepy.editor import (
-    CompositeVideoClip,
-    TextClip,
-    VideoFileClip,
-    concatenate_videoclips,
-)
+from moviepy.editor import (CompositeVideoClip, TextClip, VideoFileClip,
+                            concatenate_videoclips)
 from moviepy.video.fx.all import crop
 
 logger = logging.getLogger(__name__)
@@ -39,10 +35,9 @@ class VideoRenderer:
         logger.info(f"Clip size: {w}x{h}, Duration: {clip.duration}")
 
         if w == 0 or h == 0:
-            logger.error("Invalid video dimensions (w=0 or h=0).")
-            # Fallback to dummy clip or raise error?
-            # Raising error will be caught by workflow
-            raise ValueError("Invalid video dimensions")
+            logger.error("Invalid video dimensions (w=0 or h=0). Returning None.")
+            clip.close()  # Close the original clip to release resources
+            return None
 
         target_ratio = 9 / 16
 
@@ -170,6 +165,12 @@ class VideoRenderer:
 
         final_clip = self._process_clip(video_path, highlight, tracking_data)
 
+        if final_clip is None:
+            logger.warning(
+                f"Skipping rendering short for {highlight['start']}-{highlight['end']}s due to invalid clip."
+            )
+            return ""
+
         if subtitles:
             txt_clips = self._create_subtitle_clips(
                 subtitles, highlight["start"], highlight["end"], final_clip.size
@@ -208,6 +209,12 @@ class VideoRenderer:
                     video_path, config["highlight"], config["tracking_data"]
                 )
 
+                if clip is None:
+                    logger.warning(
+                        f"Skipping clip {config['highlight']['start']}-{config['highlight']['end']}s in combined render due to invalid clip."
+                    )
+                    continue
+
                 if subtitles:
                     txt_clips = self._create_subtitle_clips(
                         subtitles,
@@ -221,6 +228,7 @@ class VideoRenderer:
                 clips.append(clip)
 
             if not clips:
+                logger.warning("No valid clips to combine. Returning None.")
                 return None
 
             final_concat = concatenate_videoclips(clips, method="compose")
@@ -232,6 +240,7 @@ class VideoRenderer:
         finally:
             # Ensure all subclips are closed
             for c in clips:
-                c.close()
+                if c is not None:
+                    c.close()
 
         return output_path

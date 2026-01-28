@@ -2,7 +2,7 @@ import os
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
-from src.api.v1.endpoints import models, video
+from src.api.v1.endpoints import models, settings, video
 from src.core.config import settings
 
 app = FastAPI(title=settings.PROJECT_NAME)

@@ -1,14 +1,24 @@
 import json
 import os
+from http import HTTPStatus
+from typing import Literal
 
 from celery.result import AsyncResult
 from fastapi import APIRouter, Body, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from src.core.config import settings as app_settings
+from src.services.subtitle_service import correct_transcript_with_ollama, segments_to_srt
 from src.services.video_service import celery_client, video_service
 
-from shared.schemas.video import (ProcessingStatus, TaskResult,
-                                  VideoUploadResponse, VideoUrlRequest)
+from shared.config import settings as shared_settings
+from shared.schemas.video import (
+    ProcessingStatus,
+    TaskResult,
+    VideoUploadResponse,
+    VideoUrlRequest,
+)
+from shared.user_settings import user_settings
 from shared.utils.state_manager import task_state_manager
 
 router = APIRouter()
@@ -20,7 +30,9 @@ async def upload_video(file: UploadFile = File(...), options: str = Form("{}")):
     Upload a video file and start processing.
     """
     if file.content_type and not file.content_type.startswith("video/"):
-        raise HTTPException(status_code=400, detail="File must be a video.")
+        raise HTTPException(
+            status_code=HTTPStatus.BAD_REQUEST, detail="File must be a video."
+        )
 
     try:
         process_options = json.loads(options)
@@ -53,7 +65,7 @@ async def upload_video_url(request: VideoUrlRequest = Body(...)):
     try:
         file_path = video_service.download_from_url(request.url)
     except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
 
     # 2. Trigger Processing
     options_dict = request.options.dict() if request.options else {}
@@ -80,7 +92,147 @@ async def download_video_url(request: VideoUrlRequest = Body(...)):
             path=file_path, media_type="application/octet-stream", filename=filename
         )
     except Exception as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=HTTPStatus.BAD_REQUEST, detail=str(e))
+
+
+@router.post("/subtitles/correct/{task_id}")
+def correct_subtitles(task_id: str):
+    """
+    AI-correct subtitle transcript text (keeps timestamps) and generates a corrected SRT.
+    """
+    state = task_state_manager.get_state(task_id)
+    if not state:
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="Task not found")
+
+    transcript = state.get("transcript") or []
+    if not transcript:
+        raise HTTPException(
+            status_code=HTTPStatus.BAD_REQUEST,
+            detail="No transcript found for this task.",
+        )
+
+    options = (state.get("metadata") or {}).get("options") or {}
+    language_hint = options.get("language")
+
+    model_name = user_settings.get_setting("llm_model", shared_settings.DEFAULT_MODEL)
+    corrected = correct_transcript_with_ollama(
+        transcript,
+        ollama_url=shared_settings.OLLAMA_URL,
+        model_name=model_name,
+        language_hint=language_hint,
+    )
+
+    # Write corrected SRT to output dir
+    os.makedirs(app_settings.OUTPUT_DIR, exist_ok=True)
+    corrected_name = f"{task_id}_corrected.srt"
+    corrected_path = app_settings.OUTPUT_DIR / corrected_name
+    corrected_path.write_text(segments_to_srt(corrected), encoding="utf-8")
+
+    # Update state
+    output_files = (
+        state.get("output_files")
+        or state.get("metadata", {}).get("output_files")
+        or []
+    )
+    corrected_rel = f"/outputs/{corrected_name}"
+    if corrected_rel not in output_files:
+        output_files.append(corrected_rel)
+
+    task_state_manager.update_state(
+        task_id,
+        {
+            "transcript_corrected": corrected,
+            "output_files": output_files,
+        },
+    )
+    task_state_manager.add_log(
+        task_id, f"Subtitle AI correction completed using {model_name}."
+    )
+
+    return {
+        "status": "success",
+        "model_name": model_name,
+        "corrected_srt": corrected_rel,
+        "segments": len(corrected),
+    }
+
+
+class SubtitleUpdateRequest(BaseModel):
+    target: Literal["original", "corrected"] = "original"
+    texts: list[str]
+
+
+@router.post("/subtitles/update/{task_id}")
+def update_subtitles(task_id: str, request: SubtitleUpdateRequest = Body(...)):
+    """
+    Update subtitle texts line-by-line (keeps timestamps) and regenerates the SRT.
+    """
+    state = task_state_manager.get_state(task_id)
+    if not state:
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="Task not found")
+
+    base_segments = None
+    if request.target == "corrected":
+        base_segments = state.get("transcript_corrected") or state.get("transcript") or []
+    else:
+        base_segments = state.get("transcript") or []
+
+    if not base_segments:
+        raise HTTPException(
+            status_code=HTTPStatus.BAD_REQUEST,
+            detail="No transcript found for this task.",
+        )
+
+    if not isinstance(request.texts, list) or len(request.texts) != len(base_segments):
+        raise HTTPException(
+            status_code=HTTPStatus.BAD_REQUEST,
+            detail="texts 길이가 transcript와 일치하지 않습니다.",
+        )
+
+    updated: list[dict] = []
+    for seg, new_text in zip(base_segments, request.texts, strict=False):
+        updated.append(
+            {
+                "start": float(seg.get("start", 0)),
+                "end": float(seg.get("end", 0)),
+                "text": str(new_text or "").strip(),
+            }
+        )
+
+    # Write SRT
+    os.makedirs(app_settings.OUTPUT_DIR, exist_ok=True)
+    if request.target == "corrected":
+        srt_name = f"{task_id}_corrected.srt"
+        state_key = "transcript_corrected"
+    else:
+        srt_name = f"{task_id}.srt"
+        state_key = "transcript"
+
+    srt_path = app_settings.OUTPUT_DIR / srt_name
+    srt_path.write_text(segments_to_srt(updated), encoding="utf-8")
+
+    # Update state + output_files
+    output_files = (
+        state.get("output_files")
+        or state.get("metadata", {}).get("output_files")
+        or []
+    )
+    rel = f"/outputs/{srt_name}"
+    if rel not in output_files:
+        output_files.append(rel)
+
+    task_state_manager.update_state(
+        task_id,
+        {
+            state_key: updated,
+            "output_files": output_files,
+        },
+    )
+    task_state_manager.add_log(
+        task_id, f"Subtitle updated by user (target={request.target})."
+    )
+
+    return {"status": "success", "target": request.target, "srt": rel, "segments": len(updated)}
 
 
 @router.get("/queue", response_model=dict)
@@ -169,47 +321,54 @@ def get_status(task_id: str):
     """
     Check the status of a processing task using Shared State Manager.
     """
+
+    def _coerce_status(raw: str) -> ProcessingStatus:
+        try:
+            return ProcessingStatus(raw)
+        except Exception:
+            # Backward/extra states stored in the file state manager
+            if raw == "cancelled":
+                return ProcessingStatus.CANCELLED
+            return ProcessingStatus.PENDING
+
     # 1. Try reading from shared state file (more detailed)
     state = task_state_manager.get_state(task_id)
 
     if state:
         # Calculate queue position if pending
         queue_pos = None
-        if state["status"] in ["pending"]:
-            # Simple approximation: Count how many are pending/processing in total,
-            # ideally we should sort by created_at but for now just returning total count.
+        if state.get("status") in ["pending"]:
             queue_pos = task_state_manager.get_queue_count()
 
         # Populate candidates if they exist (added in newer schema)
-        candidates_data = state.get("metadata", {}).get("candidates") or state.get(
+        candidates_data = state.get("candidates") or state.get("metadata", {}).get(
             "candidates"
-        )  # Check both locations
+        )
         candidates = []
         if candidates_data:
-            # Simple parsing, assuming dict matches schema
             from shared.schemas.video import Candidate
 
             try:
                 candidates = [Candidate(**c) for c in candidates_data]
             except Exception:
-                pass
+                candidates = []
 
-                return TaskResult(
-                    video_id=task_id,
-                    status=state["status"],
-                    progress=state["progress"],
-                    steps=state["steps"],
-                    logs=state.get("logs", []),
-                    highlights=None,  # Populate if available in state or separate file
-                    transcript=state.get("transcript"),
-                    output_files=state.get("metadata", {}).get("output_files")
-                    or state.get("output_files"),
-                    candidates=candidates,
-                    error=state["error"],
-                    created_at=state["created_at"],
-                    updated_at=state["updated_at"],
-                    queue_position=queue_pos,
-                )
+        return TaskResult(
+            video_id=task_id,
+            status=_coerce_status(state.get("status", "pending")),
+            progress=state.get("progress", 0),
+            steps=state.get("steps", {}),
+            logs=state.get("logs", []),
+            highlights=state.get("highlights"),
+            transcript=state.get("transcript"),
+            output_files=state.get("output_files")
+            or state.get("metadata", {}).get("output_files"),
+            candidates=candidates or None,
+            error=state.get("error"),
+            created_at=state.get("created_at"),
+            updated_at=state.get("updated_at"),
+            queue_position=queue_pos,
+        )
     # 2. Fallback to Celery Result Backend if file not found (e.g. cleared or old)
     task_result = AsyncResult(task_id, app=celery_client)
     status = ProcessingStatus.PENDING
@@ -255,11 +414,14 @@ def select_candidate(request: SelectCandidateRequest):
     """
     state = task_state_manager.get_state(request.task_id)
     if not state:
-        raise HTTPException(status_code=404, detail="Task not found")
+        raise HTTPException(status_code=HTTPStatus.NOT_FOUND, detail="Task not found")
 
     candidates = state.get("metadata", {}).get("candidates") or state.get("candidates")
     if not candidates:
-        raise HTTPException(status_code=400, detail="No candidates found for this task")
+        raise HTTPException(
+            status_code=HTTPStatus.BAD_REQUEST,
+            detail="No candidates found for this task",
+        )
 
     selected = None
     for c in candidates:
@@ -270,7 +432,9 @@ def select_candidate(request: SelectCandidateRequest):
             c["selected"] = False
 
     if not selected:
-        raise HTTPException(status_code=400, detail="Candidate ID not found")
+        raise HTTPException(
+            status_code=HTTPStatus.BAD_REQUEST, detail="Candidate ID not found"
+        )
 
     # Update state
     task_state_manager.update_state(request.task_id, {"candidates": candidates})
@@ -309,12 +473,10 @@ def delete_task(task_id: str):
                 # rel_path is like "/outputs/xxx.mp4"
                 clean_name = os.path.basename(rel_path)
 
-                deleted = False
                 for root in potential_roots:
                     fpath = os.path.join(root, clean_name)
                     if os.path.exists(fpath):
                         os.remove(fpath)
-                        deleted = True
                         break
 
             # Delete source file if stored in metadata
@@ -323,13 +485,14 @@ def delete_task(task_id: str):
                 os.remove(source_path)
 
         # 2. Delete state file
-        state_path = task_state_manager._get_file_path(task_id)
-        if os.path.exists(state_path):
-            os.remove(state_path)
+        task_state_manager.delete_state_file(task_id)
 
         return {"status": "success", "message": f"Task {task_id} deleted."}
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to delete task: {str(e)}")
+        raise HTTPException(
+            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+            detail=f"Failed to delete task: {str(e)}",
+        )
 
 
 @router.delete("/delete-all")
@@ -360,5 +523,6 @@ def delete_all_history():
         return {"status": "success", "message": f"Deleted {deleted_count} tasks."}
     except Exception as e:
         raise HTTPException(
-            status_code=500, detail=f"Failed to delete all history: {str(e)}"
+            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+            detail=f"Failed to delete all history: {str(e)}",
         )

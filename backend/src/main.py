@@ -2,54 +2,47 @@ import os
 
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
-from src.api.v1.endpoints import models, settings, video
-from src.core.config import settings
+from src.api.v1.router import api_router
+from src.core.config import settings as app_settings
 
-app = FastAPI(title=settings.PROJECT_NAME)
+app = FastAPI(title=app_settings.PROJECT_NAME)
+
+
+def _resolve_dir(preferred: str, local_fallbacks: list[str]) -> str:
+    if preferred and os.path.exists(preferred):
+        return preferred
+
+    for rel in local_fallbacks:
+        candidate = os.path.abspath(os.path.join(os.getcwd(), rel))
+        if os.path.exists(candidate):
+            return candidate
+
+    os.makedirs(local_fallbacks[0], exist_ok=True)
+    return local_fallbacks[0]
+
 
 # --- Static File Mounting (Docker vs Local) ---
 # 1. Output Directory
-output_dir = "/app/output"
-if not os.path.exists(output_dir):
-    # Fallback for local execution: assuming 'output' folder in project root
-    # Adjust based on where main.py is run from.
-    # If running from backend/src, root is ../../
-    # If running from project root, it is ./output
-    possible_local = os.path.abspath(os.path.join(os.getcwd(), "output"))
-    if not os.path.exists(possible_local):
-        # Try going up levels if in src
-        possible_local = os.path.abspath(os.path.join(os.getcwd(), "../../output"))
-
-    if os.path.exists(possible_local):
-        output_dir = possible_local
-    else:
-        os.makedirs("output", exist_ok=True)
-        output_dir = "output"
+output_dir = _resolve_dir(
+    str(app_settings.OUTPUT_DIR),
+    local_fallbacks=["output", "../../output"],
+)
 
 app.mount("/outputs", StaticFiles(directory=output_dir), name="outputs")
 
 # 2. Upload Directory (for original videos)
-upload_dir = settings.UPLOAD_DIR
-if not os.path.exists(upload_dir):
-    # Fallback for local
-    possible_local = os.path.abspath(os.path.join(os.getcwd(), "temp_videos"))
-    if not os.path.exists(possible_local):
-        possible_local = os.path.abspath(os.path.join(os.getcwd(), "../../temp_videos"))
+upload_dir = _resolve_dir(
+    app_settings.UPLOAD_DIR,
+    local_fallbacks=["temp_videos", "../../temp_videos"],
+)
+app.mount("/uploads", StaticFiles(directory=upload_dir), name="uploads")
 
-    if os.path.exists(possible_local):
-        upload_dir = possible_local
-
-if os.path.exists(upload_dir):
-    app.mount("/uploads", StaticFiles(directory=upload_dir), name="uploads")
-
-
-app.include_router(video.router, prefix="/api/v1/video", tags=["video"])
-app.include_router(models.router, prefix="/api/v1/models", tags=["models"])
+app.include_router(api_router, prefix=app_settings.API_V1_STR)
 
 
 @app.get("/")
 def read_root():
-    return {"message": f"Welcome to {settings.PROJECT_NAME}"}
+    return {"message": f"Welcome to {app_settings.PROJECT_NAME}"}
 
 
 @app.get("/health")

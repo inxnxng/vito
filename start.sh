@@ -4,7 +4,7 @@ echo "🚀 Starting Vito..."
 # 1. Check & Start Ollama (if running locally on host)
 if command -v ollama &> /dev/null; then
     if ! pgrep -x "ollama" > /dev/null; then
-        echo "🤖 Starting Ollama..."
+        echo "🦾 Starting Ollama..."
         ollama serve &
         sleep 5
     else
@@ -16,7 +16,7 @@ fi
 
 # 2. Start Docker Compose
 echo "🐳 Starting Docker Services..."
-docker-compose up -d
+docker-compose up -d # --build
 
 echo "✨ Vito is ready!"
 echo "👉 Frontend: http://localhost:8501"

@@ -5,7 +5,7 @@ echo "🛑 Stopping Vito..."
 docker-compose down
 
 # 2. Stop Ollama gracefully
-echo "🤖 Stopping Ollama..."
+echo "🦾 Stopping Ollama..."
 
 # First, stop any running models
 RUNNING_MODELS=$(ollama ps | awk 'NR>1 {print $1}')

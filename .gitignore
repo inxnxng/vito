@@ -187,5 +187,6 @@ gemini
 output/
 temp_videos/
 shared/state/
+shared/cookies.txt
 
 *.rdb

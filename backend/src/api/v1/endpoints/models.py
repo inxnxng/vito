@@ -1,4 +1,5 @@
 import os
+from http import HTTPStatus
 
 import requests
 from fastapi import APIRouter, HTTPException
@@ -20,36 +21,22 @@ class ModelPullRequest(BaseModel):
 @router.get("", response_model=ModelListResponse)
 def list_models():
     """
-
-
     List available models from the connected Ollama instance.
-
-
     Returns default 'llama3' if Ollama is unreachable.
-
-
     """
 
     try:
-
         # Check Ollama tags
-
         res = requests.get(f"{OLLAMA_URL}/api/tags", timeout=2)  # Short timeout
-
-        if res.status_code == 200:
-
+        if res.status_code == HTTPStatus.OK:
             data = res.json()
-
             models = [model["name"] for model in data.get("models", [])]
-
             return ModelListResponse(models=models)
 
     except Exception:
-
         pass
 
     # Fallback if unreachable
-
     return ModelListResponse(models=["llama3"])
 
 
@@ -62,14 +49,18 @@ def pull_model(request: ModelPullRequest):
         res = requests.post(
             f"{OLLAMA_URL}/api/pull", json={"name": request.model_name, "stream": False}
         )
-        if res.status_code == 200:
+        if res.status_code == HTTPStatus.OK:
             return {
                 "status": "success",
                 "message": f"Model {request.model_name} pulled successfully.",
             }
         else:
             raise HTTPException(
-                status_code=res.status_code, detail=f"Failed to pull model: {res.text}"
+                status_code=res.status_code,
+                detail=f"Failed to pull model: {res.text}",
             )
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Error pulling model: {str(e)}")
+        raise HTTPException(
+            status_code=HTTPStatus.INTERNAL_SERVER_ERROR,
+            detail=f"Error pulling model: {str(e)}",
+        )

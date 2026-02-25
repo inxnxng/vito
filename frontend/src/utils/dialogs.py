@@ -1,3 +1,5 @@
+from http import HTTPStatus
+
 import requests
 import streamlit as st
 
@@ -7,7 +9,7 @@ def check_connectivity_dialog(api_url):
     st.write("Checking connection to backend...")
     try:
         res = requests.get(f"{api_url}/health")
-        if res.status_code == 200:
+        if res.status_code == HTTPStatus.OK:
             st.success(f"✅ Backend is Online! (Status: {res.status_code})")
         else:
             st.error(f"❌ Backend Error: {res.status_code}")

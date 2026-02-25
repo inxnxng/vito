@@ -196,6 +196,7 @@ class VideoRenderer:
         """
         Concatenates multiple processed clips into one summary video.
         configs: List of dicts, each containing {"highlight": ..., "tracking_data": ...}
+        tracking_data is optional; when omitted, center crop is used.
         """
         output_path = os.path.join(self.output_dir, output_filename)
         logger.info(
@@ -205,21 +206,21 @@ class VideoRenderer:
         clips = []
         try:
             for config in configs:
-                clip = self._process_clip(
-                    video_path, config["highlight"], config["tracking_data"]
-                )
+                highlight = config.get("highlight") or config
+                tracking_data = config.get("tracking_data")
+                clip = self._process_clip(video_path, highlight, tracking_data)
 
                 if clip is None:
                     logger.warning(
-                        f"Skipping clip {config['highlight']['start']}-{config['highlight']['end']}s in combined render due to invalid clip."
+                        f"Skipping clip {highlight['start']}-{highlight['end']}s in combined render due to invalid clip."
                     )
                     continue
 
                 if subtitles:
                     txt_clips = self._create_subtitle_clips(
                         subtitles,
-                        config["highlight"]["start"],
-                        config["highlight"]["end"],
+                        highlight["start"],
+                        highlight["end"],
                         clip.size,
                     )
                     if txt_clips:

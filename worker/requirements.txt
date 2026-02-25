@@ -6,7 +6,6 @@ faster-whisper>=0.10.0
 langchain>=0.1.0
 langchain-community>=0.0.10
 moviepy>=1.0.3,<2.0.0
-mediapipe>=0.10.0
-numpy>=1.24.0
 requests>=2.31.0
 av>=10.0.0
+Pillow<10

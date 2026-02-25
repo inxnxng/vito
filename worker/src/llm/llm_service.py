@@ -1,21 +1,23 @@
 import logging
-import os
 from typing import Any, Dict, List
 
 from langchain_community.chat_models import ChatOllama
 from langchain_core.output_parsers import JsonOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 
-from backend.src.core.user_settings import user_settings
+from shared.config import settings as shared_settings
 from shared.schemas.video import HighlightInterval
+from shared.user_settings import user_settings
 
 logger = logging.getLogger(__name__)
 
 
 class LLMService:
     def __init__(self):
-        self.ollama_url = os.getenv("OLLAMA_URL", "http://host.docker.internal:11434")
-        self.current_model = user_settings.get_setting("llm_model", "llama3")
+        self.ollama_url = shared_settings.OLLAMA_URL
+        self.current_model = user_settings.get_setting(
+            "llm_model", shared_settings.DEFAULT_MODEL
+        )
         self.chain = None
         self.prompt_template = ChatPromptTemplate.from_messages(
             [
@@ -74,7 +76,11 @@ class LLMService:
         Analyzes transcript to find interesting highlights using LLM.
         :param duration_limit: (min_seconds, max_seconds) per highlight
         """
-        model_name = model_name if model_name is not None else self.current_model
+        model_name = (
+            model_name
+            if model_name is not None
+            else user_settings.get_setting("llm_model", shared_settings.DEFAULT_MODEL)
+        )
 
         if not transcript:
             logger.warning("Empty transcript provided to LLM.")

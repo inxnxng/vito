@@ -1,56 +1,19 @@
 import os
 
 from celery.utils.log import get_task_logger
-from src.llm.llm_service import LLMService
-from src.render.renderer import VideoRenderer
-from src.stt.whisper_service import WhisperService
-from src.vision.detector import VisionDetector
+from src.core.service_factory import ServiceFactory
 
-from shared.config import settings
+from shared.config import settings as shared_settings
 from shared.schemas.video import HighlightInterval
 from shared.utils.state_manager import task_state_manager
 
 logger = get_task_logger(__name__)
 
 
-class ServiceFactory:
-    """Singleton Factory for lazy loading of services."""
-
-    _instances = {}
-
-    @classmethod
-    def get_whisper(cls) -> WhisperService:
-        if "whisper" not in cls._instances:
-            cls._instances["whisper"] = WhisperService(
-                model_size="base", device="cpu", compute_type="int8"
-            )
-        return cls._instances["whisper"]
-
-    @classmethod
-    def get_llm(cls) -> LLMService:
-        if "llm" not in cls._instances:
-            cls._instances["llm"] = LLMService()
-        return cls._instances["llm"]
-
-    @classmethod
-    def get_vision(cls) -> VisionDetector:
-        if "vision" not in cls._instances:
-            cls._instances["vision"] = VisionDetector()
-        return cls._instances["vision"]
-
-    @classmethod
-    def get_renderer(cls) -> VideoRenderer:
-        if "renderer" not in cls._instances:
-            cls._instances["renderer"] = VideoRenderer(
-                output_dir=str(settings.OUTPUT_DIR)
-            )
-        return cls._instances["renderer"]
-
-
 class VideoProcessingPipeline:
     """
     Orchestrates the video processing pipeline:
-    Validation -> STT -> LLM -> Vision -> Render
+    Validation -> STT -> LLM -> Render
     """
 
     def __init__(self, task_id: str, file_path: str, options: dict):
@@ -73,15 +36,16 @@ class VideoProcessingPipeline:
             self._init_task()
             self._validate_input()
 
-            # AI Processing Steps
+            # Subtitle script (SRT) is the core output: always run STT if possible.
+            self._run_stt_step()
+
+            # AI highlight analysis (optional)
             if not self._is_short_video():
-                self._run_stt_step()
                 self._run_llm_step()
             else:
                 self._handle_short_video()
 
             self._ensure_highlights()  # Fallback logic
-            self._run_vision_step()
             self._run_render_step()
             self._complete_task()
 
@@ -118,7 +82,9 @@ class VideoProcessingPipeline:
             with VideoFileClip(self.file_path) as clip:
                 self.video_duration = clip.duration
 
-            min_dur = self.options.get("min_duration", settings.DEFAULT_MIN_DURATION)
+            min_dur = self.options.get(
+                "min_duration", shared_settings.DEFAULT_MIN_DURATION
+            )
             if self.video_duration < min_dur:
                 task_state_manager.add_log(
                     self.task_id,
@@ -128,7 +94,7 @@ class VideoProcessingPipeline:
             self.logger.warning(f"Duration check failed: {e}")
 
     def _is_short_video(self) -> bool:
-        min_dur = self.options.get("min_duration", settings.DEFAULT_MIN_DURATION)
+        min_dur = self.options.get("min_duration", shared_settings.DEFAULT_MIN_DURATION)
         return self.video_duration < min_dur
 
     def _run_stt_step(self):
@@ -138,17 +104,30 @@ class VideoProcessingPipeline:
             service = ServiceFactory.get_whisper()
             self.transcript = service.transcribe(self.file_path)
 
-            # Save SRT
-            srt_content = service.generate_srt(self.transcript)
-            srt_path = settings.OUTPUT_DIR / f"{self.task_id}.srt"
-            with open(srt_path, "w") as f:
-                f.write(srt_content)
+            # Save SRT (only when we have segments)
+            if self.transcript:
+                srt_content = service.generate_srt(self.transcript)
+                srt_path = shared_settings.OUTPUT_DIR / f"{self.task_id}.srt"
+                with open(srt_path, "w", encoding="utf-8") as f:
+                    f.write(srt_content)
+
+                rel_srt = f"/outputs/{srt_path.name}"
+                if rel_srt not in self.output_files:
+                    self.output_files.append(rel_srt)
+                task_state_manager.update_state(
+                    self.task_id, {"output_files": self.output_files}
+                )
+            else:
+                task_state_manager.add_log(
+                    self.task_id,
+                    "STT completed but no audio segments were detected; SRT not generated.",
+                )
 
             task_state_manager.update_state(
                 self.task_id, {"transcript": self.transcript}
             )
             task_state_manager.update_step(self.task_id, "stt", "completed")
-            task_state_manager.update_state(self.task_id, {"progress": 25})
+            task_state_manager.update_state(self.task_id, {"progress": 30})
             task_state_manager.add_log(
                 self.task_id, f"STT Success: {len(self.transcript)} segments."
             )
@@ -163,9 +142,9 @@ class VideoProcessingPipeline:
         """Step 2: LLM Analysis"""
         task_state_manager.update_step(self.task_id, "llm", "processing")
         try:
-            model = self.options.get("model_name", settings.DEFAULT_MODEL)
+            model = self.options.get("model_name", shared_settings.DEFAULT_MODEL)
             target_pct = self.options.get(
-                "target_duration_percentage", settings.DEFAULT_TARGET_PCT
+                "target_duration_percentage", shared_settings.DEFAULT_TARGET_PCT
             )
 
             # Calc constraints
@@ -179,7 +158,7 @@ class VideoProcessingPipeline:
             )
 
             task_state_manager.update_step(self.task_id, "llm", "completed")
-            task_state_manager.update_state(self.task_id, {"progress": 50})
+            task_state_manager.update_state(self.task_id, {"progress": 60})
             task_state_manager.add_log(
                 self.task_id, f"LLM Success: {len(self.highlights)} highlights."
             )
@@ -200,9 +179,8 @@ class VideoProcessingPipeline:
                 reason="Short video reframed",
             )
         ]
-        task_state_manager.update_step(self.task_id, "stt", "skipped")
         task_state_manager.update_step(self.task_id, "llm", "skipped")
-        task_state_manager.update_state(self.task_id, {"progress": 50})
+        task_state_manager.update_state(self.task_id, {"progress": 60})
 
     def _ensure_highlights(self):
         """Fallback strategy if no highlights exist."""
@@ -222,55 +200,19 @@ class VideoProcessingPipeline:
                 )
             ]
 
-    def _run_vision_step(self):
-        """Step 3: Smart Crop / Vision"""
-        task_state_manager.update_step(self.task_id, "vision", "processing")
-        use_smart_crop = self.options.get("use_smart_crop", True)
-
-        self.highlight_configs = []
-
-        if use_smart_crop:
-            try:
-                detector = ServiceFactory.get_vision()
-                for idx, h in enumerate(self.highlights):
-                    tracking = detector.analyze_video_interval(
-                        self.file_path, (h.start, h.end)
-                    )
-                    if not tracking:
-                        self.logger.warning(f"No tracking data for highlight {idx}")
-                        tracking = None
-                    self.highlight_configs.append(
-                        {"highlight": h.dict(), "tracking_data": tracking}
-                    )
-
-                task_state_manager.update_step(self.task_id, "vision", "completed")
-            except Exception as e:
-                self.logger.error(f"Vision failed: {e}")
-                use_smart_crop = False
-                task_state_manager.update_step(self.task_id, "vision", "failed")
-                task_state_manager.add_log(
-                    self.task_id, "Vision failed, switching to center crop."
-                )
-
-        if not use_smart_crop:
-            # Fallback to center crop configs
-            task_state_manager.update_step(self.task_id, "vision", "skipped")
-            for h in self.highlights:
-                self.highlight_configs.append(
-                    {"highlight": h.dict(), "tracking_data": None}
-                )
-
-        task_state_manager.update_state(self.task_id, {"progress": 75})
-
     def _run_render_step(self):
-        """Step 4: Rendering"""
+        """Step 3: Rendering"""
         task_state_manager.update_step(self.task_id, "render", "processing")
         renderer = ServiceFactory.get_renderer()
 
+        self.highlight_configs = [{"highlight": h.dict()} for h in self.highlights]
+
         # Check for SRT existence
-        srt_path = settings.OUTPUT_DIR / f"{self.task_id}.srt"
+        srt_path = shared_settings.OUTPUT_DIR / f"{self.task_id}.srt"
         if srt_path.exists():
-            self.output_files.append(f"/outputs/{srt_path.name}")
+            rel_srt = f"/outputs/{srt_path.name}"
+            if rel_srt not in self.output_files:
+                self.output_files.append(rel_srt)
 
         # Check subtitles option
         add_subs = self.options.get("add_subtitles", False)
@@ -279,11 +221,11 @@ class VideoProcessingPipeline:
         try:
             # Render Shorts
             for idx, config in enumerate(self.highlight_configs):
-                out_name = f"{self.task_id}_short_{idx+1}.mp4"
+                out_name = f"{self.task_id}_short_{idx + 1}.mp4"
                 renderer.render_short(
                     self.file_path,
                     config["highlight"],
-                    config["tracking_data"],
+                    None,
                     out_name,
                     subtitles=subs_data,
                 )

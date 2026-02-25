@@ -3,6 +3,8 @@ import os
 from datetime import datetime
 from typing import Any, Dict, Optional
 
+from shared.config import settings as shared_settings
+
 
 class TaskStateManager:
     """
@@ -10,8 +12,8 @@ class TaskStateManager:
     accessible by both Backend and Worker (via shared volume).
     """
 
-    def __init__(self, state_dir: str = "/app/shared/state"):
-        self.state_dir = state_dir
+    def __init__(self, state_dir: Optional[str] = None):
+        self.state_dir = state_dir or str(shared_settings.STATE_DIR)
         os.makedirs(self.state_dir, exist_ok=True)
 
     def _get_file_path(self, task_id: str) -> str:
@@ -27,7 +29,6 @@ class TaskStateManager:
                 "upload": "completed",
                 "stt": "pending",
                 "llm": "pending",
-                "vision": "pending",
                 "render": "pending",
             },
             "logs": [],
@@ -80,8 +81,8 @@ class TaskStateManager:
 
     def save_state(self, task_id: str, state: Dict[str, Any]):
         """Write state to disk."""
-        with open(self._get_file_path(task_id), "w") as f:
-            json.dump(state, f, indent=4)
+        with open(self._get_file_path(task_id), "w", encoding="utf-8") as f:
+            json.dump(state, f, indent=4, ensure_ascii=False)
 
     def get_state(self, task_id: str) -> Optional[Dict[str, Any]]:
         """Read state from disk."""
@@ -90,10 +91,21 @@ class TaskStateManager:
             return None
 
         try:
-            with open(path, "r") as f:
+            with open(path, "r", encoding="utf-8") as f:
                 return json.load(f)
         except Exception:
             return None
+
+    def delete_state_file(self, task_id: str) -> bool:
+        """Delete a task state file from disk."""
+        path = self._get_file_path(task_id)
+        if not os.path.exists(path):
+            return False
+        try:
+            os.remove(path)
+            return True
+        except Exception:
+            return False
 
     def get_queue_count(self) -> int:
         """Count how many tasks are in 'pending' or 'processing' state."""
@@ -101,7 +113,9 @@ class TaskStateManager:
         try:
             for filename in os.listdir(self.state_dir):
                 if filename.endswith(".json"):
-                    with open(os.path.join(self.state_dir, filename), "r") as f:
+                    with open(
+                        os.path.join(self.state_dir, filename), "r", encoding="utf-8"
+                    ) as f:
                         data = json.load(f)
                         if data.get("status") in ["pending", "processing"]:
                             count += 1

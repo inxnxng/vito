@@ -1,9 +1,12 @@
 import math
 import os
+from http import HTTPStatus
 
+import pandas as pd
 import requests
 import streamlit as st
 from src.utils.dialogs import delete_all_dialog, delete_task_dialog
+from src.utils.load_messages import load_translations
 
 # --- Config ---
 API_URL = os.getenv("API_URL", "http://localhost:8000")
@@ -16,63 +19,7 @@ if "language" not in st.session_state:
     st.session_state.language = "KR"
 
 # --- Translations ---
-TRANS = {
-    "KR": {
-        "header": "📂 히스토리 (History)",
-        "subheader": "생성된 숏폼 영상과 작업 기록을 관리합니다.",
-        "search_placeholder": "🔍 파일명 또는 작업 ID로 검색...",
-        "no_history": "아직 생성된 작업이 없습니다.",
-        "task_id": "작업 ID",
-        "status": "상태",
-        "files": "결과물",
-        "view_video": "영상 보기",
-        "delete": "삭제",
-        "delete_all": "🗑️ 전체 기록 삭제",
-        "confirm_delete_all": "정말로 모든 기록과 파일을 삭제하시겠습니까?",
-        "original_video": "원본 영상",
-        "short_video": "생성된 숏폼",
-        "page": "페이지",
-        "tab_result": "🎥 결과물 확인",
-        "tab_details": "📄 상세 정보 & 로그",
-        "tab_transcript": "📝 자막 스크립트",
-        "download_video": "영상 다운로드",
-        "download_srt": "자막 다운로드",
-        "created_at": "생성일",
-        "duration": "길이",
-        "model": "사용 모델",
-        "unknown_file": "알 수 없는 파일",
-        "selected_best": "🏆 AI 추천",
-        "summary": "✨ 요약본",
-    },
-    "EN": {
-        "header": "📂 History",
-        "subheader": "Manage your generated shorts and tasks.",
-        "search_placeholder": "🔍 Search by filename or Task ID...",
-        "no_history": "No history available.",
-        "task_id": "Task ID",
-        "status": "Status",
-        "files": "Files",
-        "view_video": "View Video",
-        "delete": "Delete",
-        "delete_all": "🗑️ Delete All History",
-        "confirm_delete_all": "Are you sure you want to delete all history and files?",
-        "original_video": "Original Video",
-        "short_video": "Generated Shorts",
-        "page": "Page",
-        "tab_result": "🎥 Results",
-        "tab_details": "📄 Details & Logs",
-        "tab_transcript": "📝 Transcript",
-        "download_video": "Download Video",
-        "download_srt": "Download SRT",
-        "created_at": "Created At",
-        "duration": "Duration",
-        "model": "Model",
-        "unknown_file": "Unknown File",
-        "selected_best": "🏆 AI Recommended",
-        "summary": "✨ Summary",
-    },
-}
-T = TRANS[st.session_state.language]
+T = load_translations(key=st.session_state.language, sub_key="history")
 
 
 # --- Helper Functions ---
@@ -102,6 +49,19 @@ def format_timestamp(seconds: float) -> str:
     return f"{minutes:02}:{secs:02}"
 
 
+def transcript_to_text(transcript: list[dict]) -> str:
+    lines = []
+    for seg in transcript:
+        try:
+            start = float(seg.get("start", 0))
+            end = float(seg.get("end", 0))
+            text = (seg.get("text") or "").strip()
+            lines.append(f"[{start:06.2f}-{end:06.2f}] {text}")
+        except Exception:
+            continue
+    return "\n".join(lines)
+
+
 # --- Main Layout ---
 st.title(T["header"])
 st.markdown(T["subheader"])
@@ -111,7 +71,7 @@ st.divider()
 history_data = []
 try:
     res = requests.get(f"{API_VIDEO_URL}/history")
-    if res.status_code == 200:
+    if res.status_code == HTTPStatus.OK:
         history_data = res.json()
         history_data.sort(key=lambda x: x.get("created_at", ""), reverse=True)
     else:
@@ -214,7 +174,7 @@ else:
             # Header Info
             c1, c2, c3, c4 = st.columns([2, 2, 2, 1])
             c1.markdown(f"**📅 {T['created_at']}**: {created}")
-            c2.markdown(f"**🤖 {T['model']}**: `{model_name}`")
+            c2.markdown(f"**🦾 {T['model']}**: `{model_name}`")
             c3.markdown(f"**DATA**: `{status.upper()}`")
             with c4:
                 if st.button(T["delete"], key=f"del_{t_id}", type="secondary"):
@@ -284,7 +244,7 @@ else:
                                     # Metadata for this short
                                     h = cand.get("highlight", {})
                                     st.caption(
-                                        f"⏱ {h.get('start',0):.1f}s - {h.get('end',0):.1f}s | Score: {h.get('score',0):.2f}"
+                                        f"⏱ {h.get('start', 0):.1f}s - {h.get('end', 0):.1f}s | Score: {h.get('score', 0):.2f}"
                                     )
                                     st.text(h.get("reason", ""))
                     elif video_files_list:
@@ -296,6 +256,118 @@ else:
                                     v_url = format_url(v_path)
                                     st.video(v_url)
                                     st.link_button(f"📥 {T['download_video']}", v_url)
+
+                with tab_transcript:
+                    output_files = task.get("output_files", []) or []
+                    original_srt = f"/outputs/{t_id}.srt"
+                    corrected_srt = f"/outputs/{t_id}_corrected.srt"
+
+                    original_transcript = task.get("transcript") or []
+                    corrected_transcript = task.get("transcript_corrected") or []
+
+                    has_corrected = bool(corrected_transcript)
+                    if has_corrected:
+                        view = st.radio(
+                            T["subtitle_view"],
+                            options=[T["subtitle_view_corrected"], T["subtitle_view_original"]],
+                            horizontal=True,
+                            key=f"subtitle_view_{t_id}",
+                        )
+                        if view == T["subtitle_view_corrected"]:
+                            transcript = corrected_transcript
+                            target = "corrected"
+                        else:
+                            transcript = original_transcript
+                            target = "original"
+                    else:
+                        transcript = original_transcript
+                        target = "original"
+
+                    c1, c2 = st.columns([3, 1])
+                    with c1:
+                        if transcript:
+                            st.markdown(f"#### {T['subtitle_edit_header']}")
+                            df = pd.DataFrame(transcript)
+                            for col in ["start", "end", "text"]:
+                                if col not in df.columns:
+                                    df[col] = "" if col == "text" else 0.0
+                            df = df[["start", "end", "text"]]
+
+                            edited = st.data_editor(
+                                df,
+                                use_container_width=True,
+                                hide_index=True,
+                                num_rows="fixed",
+                                disabled=["start", "end"],
+                                column_config={
+                                    "start": st.column_config.NumberColumn(format="%.2f"),
+                                    "end": st.column_config.NumberColumn(format="%.2f"),
+                                },
+                                key=f"subtitle_editor_{t_id}_{target}",
+                            )
+
+                            if st.button(
+                                T["subtitle_save_btn"],
+                                key=f"subtitle_save_{t_id}_{target}",
+                                type="primary",
+                            ):
+                                with st.spinner(T["subtitle_saving"]):
+                                    try:
+                                        payload = {
+                                            "target": target,
+                                            "texts": edited["text"]
+                                            .fillna("")
+                                            .astype(str)
+                                            .tolist(),
+                                        }
+                                        r = requests.post(
+                                            f"{API_VIDEO_URL}/subtitles/update/{t_id}",
+                                            json=payload,
+                                            timeout=60,
+                                        )
+                                        if r.status_code == HTTPStatus.OK:
+                                            st.success(T["subtitle_saved"])
+                                            st.rerun()
+                                        else:
+                                            st.error(
+                                                f"{T['subtitle_save_failed']}: {r.text}"
+                                            )
+                                    except Exception as e:
+                                        st.error(f"{T['subtitle_save_failed']}: {e}")
+                        else:
+                            st.info(T["no_transcript"])
+
+                    with c2:
+                        st.caption(T["subtitle_edit_hint"])
+
+                        if original_srt in output_files:
+                            st.link_button(
+                                f"📥 {T['download_srt']}", format_url(original_srt)
+                            )
+                        if corrected_srt in output_files:
+                            st.link_button(
+                                f"📥 {T['download_srt_corrected']}",
+                                format_url(corrected_srt),
+                            )
+
+                        st.divider()
+
+                        if st.button(
+                            T["ai_fix_btn"], key=f"ai_fix_{t_id}", type="primary"
+                        ):
+                            with st.spinner(T["ai_fixing"]):
+                                try:
+                                    r = requests.post(
+                                        f"{API_VIDEO_URL}/subtitles/correct/{t_id}",
+                                        timeout=180,
+                                    )
+                                    if r.status_code == HTTPStatus.OK:
+                                        st.success(T["ai_fixed"])
+                                        st.rerun()
+                                    else:
+                                        st.error(f"{T['ai_fix_failed']}: {r.text}")
+                                except Exception as e:
+                                    st.error(f"{T['ai_fix_failed']}: {e}")
 
                 with tab_det:
                     st.json(task)

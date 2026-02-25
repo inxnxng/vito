@@ -1,9 +1,11 @@
 import os
 import time
+from http import HTTPStatus
 
 import requests
 import streamlit as st
 from src.utils.dialogs import check_connectivity_dialog
+from src.utils.load_messages import load_translations
 
 API_URL = os.getenv("API_URL", "http://localhost:8000")
 API_MODELS_URL = f"{API_URL}/api/v1/models"
@@ -14,37 +16,10 @@ st.set_page_config(page_title="Settings - Vito", layout="wide")
 if "language" not in st.session_state:
     st.session_state.language = "KR"
 
-TRANS = {
-    "KR": {
-        "header": "⚙️ 설정 (Settings)",
-        "lang_sec": "언어 설정 (Language)",
-        "conn_sec": "시스템 상태 (System Status)",
-        "conn_btn": "서버 연결 확인",
-        "conn_ok": "백엔드 온라인",
-        "conn_err": "백엔드 오프라인",
-        "queue_sec": "대기열 (Queue)",
-        "llm_sec": "AI 모델 설정 (LLM)",
-        "model_sel": "모델 선택",
-        "pull_new": "새 모델 다운로드",
-        "pull_btn": "다운로드 시작",
-    },
-    "EN": {
-        "header": "⚙️ Settings",
-        "lang_sec": "Language",
-        "conn_sec": "System Status",
-        "conn_btn": "Check Connectivity",
-        "conn_ok": "Backend Online",
-        "conn_err": "Backend Offline",
-        "queue_sec": "Queue Status",
-        "llm_sec": "AI Model Configuration",
-        "model_sel": "Select Model",
-        "pull_new": "Download New Model",
-        "pull_btn": "Start Download",
-    },
-}
+# --- Translations ---
+T = load_translations(key=st.session_state.language, sub_key="settings")
 
-T = TRANS[st.session_state.language]
-
+# --- Header ---
 st.title(T["header"])
 
 # 1. Language
@@ -72,7 +47,7 @@ st.subheader(T["llm_sec"])
 saved_model = None
 try:
     response = requests.get(f"{API_URL}/api/v1/settings/llm_model")
-    if response.status_code == 200:
+    if response.status_code == HTTPStatus.OK:
         saved_model = response.json().get("model_name")
 except Exception as e:
     st.error(f"Error fetching saved model: {e}")
@@ -81,7 +56,7 @@ except Exception as e:
 available_models = ["llama3"]
 try:
     models_res = requests.get(API_MODELS_URL)
-    if models_res.status_code == 200:
+    if models_res.status_code == HTTPStatus.OK:
         available_models = models_res.json().get("models", ["llama3"])
 except Exception:
     pass
@@ -108,7 +83,7 @@ if (
         save_res = requests.post(
             f"{API_URL}/api/v1/settings/llm_model", json={"model_name": selected_model}
         )
-        if save_res.status_code == 200:
+        if save_res.status_code == HTTPStatus.OK:
             st.session_state.last_saved_llm_model = selected_model
             st.success(f"LLM model saved as {selected_model}")
         else:
@@ -124,7 +99,7 @@ if st.button(T["pull_btn"]):
                 res = requests.post(
                     f"{API_MODELS_URL}/pull", json={"model_name": new_model}
                 )
-                if res.status_code == 200:
+                if res.status_code == HTTPStatus.OK:
                     st.success(f"Pulled {new_model}!")
                     time.sleep(1)
                     st.rerun()

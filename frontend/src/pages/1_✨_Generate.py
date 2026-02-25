@@ -2,9 +2,11 @@ import json
 import os
 import re
 import time
+from http import HTTPStatus
 
 import requests
 import streamlit as st
+from src.utils.load_messages import load_translations
 
 API_URL = os.getenv("API_URL", "http://localhost:8000")
 API_VIDEO_URL = f"{API_URL}/api/v1/video"
@@ -21,87 +23,16 @@ if "selected_model" not in st.session_state:
 if "task_id" not in st.session_state:
     st.session_state.task_id = None
 
-TRANS = {
-    "KR": {
-        "header": "✨ 숏폼 생성 (Generate)",
-        "tab_upload": "📤 업로드",
-        "tab_settings": "⚙️ 고급 설정",
-        "tab_status": "📊 진행 및 대기열",
-        "upload_method": "업로드 방식",
-        "method_file": "파일 업로드",
-        "method_url": "URL 입력",
-        "file_label": "영상 파일 선택",
-        "url_label": "영상 URL 입력",
-        "gen_btn": "숏폼 생성 시작",
-        "dl_btn": "⬇️ 영상만 다운로드",
-        "dl_info": "URL에서 영상을 다운로드하여 바로 저장합니다.",
-        "dl_success": "다운로드 준비 완료!",
-        "dl_spinner": "다운로드 중...",
-        "status_header": "실시간 진행 상태",
-        "queue_header": "대기열 관리",
-        "uploading": "업로드 중...",
-        "requesting": "요청 중...",
-        "started": "작업 시작됨: {id}",
-        "go_gallery": "🖼️ 완료! 갤러리에서 확인하기",
-        "smart_crop": "스마트 크롭 (얼굴 추적)",
-        "smart_crop_help": "AI가 화자의 얼굴을 추적하여 9:16 화면 중앙에 배치합니다.",
-        "add_subtitles": "자막 추가",
-        "add_subtitles_help": "영상에 자막을 자동으로 생성하여 추가합니다.",
-        "model_sec": "🤖 AI 모델 설정",
-        "model_label": "생성 모델 선택",
-        "dl_hint": "새로운 모델 다운로드는 [설정 페이지](/Settings#ai-llm)에서 가능합니다.",
-        "proc_opts": "🎥 처리 옵션",
-        "const_opts": "📏 제약 조건",
-        "refresh_queue": "🔄 대기열 새로고침",
-        "no_tasks": "대기 중인 작업이 없습니다.",
-        "stop_btn": "작업 중지",
-        "cancel_btn": "취소",
-    },
-    "EN": {
-        "header": "✨ Generate Shorts",
-        "tab_upload": "📤 Upload",
-        "tab_settings": "⚙️ Advanced Settings",
-        "tab_status": "📊 Status & Queue",
-        "upload_method": "Upload Method",
-        "method_file": "File Upload",
-        "method_url": "URL Input",
-        "file_label": "Choose video file",
-        "url_label": "Enter Video URL",
-        "gen_btn": "Start Generation",
-        "dl_btn": "⬇️ Download Only",
-        "dl_info": "Directly download and save the video from the URL.",
-        "dl_success": "Download ready!",
-        "dl_spinner": "Downloading...",
-        "status_header": "Live Status",
-        "queue_header": "Queue Management",
-        "uploading": "Uploading...",
-        "requesting": "Requesting...",
-        "started": "Task Started: {id}",
-        "go_gallery": "🖼️ Done! View in Gallery",
-        "smart_crop": "Smart Crop (Face Tracking)",
-        "smart_crop_help": "Automatically center the speaker's face in 9:16 ratio.",
-        "add_subtitles": "Add Subtitles",
-        "add_subtitles_help": "Automatically generate and burn subtitles into the video.",
-        "model_sec": "🤖 AI Model Settings",
-        "model_label": "Select Generation Model",
-        "dl_hint": "To download new models, please visit the [Settings page](/Settings#ai-llm).",
-        "proc_opts": "🎥 Processing Options",
-        "const_opts": "📏 Constraints",
-        "refresh_queue": "🔄 Refresh Queue",
-        "no_tasks": "No active tasks.",
-        "stop_btn": "Stop Processing",
-        "cancel_btn": "Cancel",
-    },
-}
-T = TRANS[st.session_state.language]
+# --- Translations ---
+T = load_translations(key=st.session_state.language, sub_key="generate")
 
+# --- Header ---
 st.title(T["header"])
 
 # --- Global Options (Read from Settings Tab) ---
 selected_model = st.session_state.selected_model
 min_duration = st.session_state.get("min_duration", 30)
 target_duration_pct = st.session_state.get("target_duration_pct", 33) / 100.0
-use_smart_crop = st.session_state.get("use_smart_crop", False)
 add_subtitles = st.session_state.get("add_subtitles", False)
 
 # --- Tabs ---
@@ -125,7 +56,6 @@ with tab_upload:
             with st.spinner(T["uploading"]):
                 try:
                     opts = {
-                        "use_smart_crop": use_smart_crop,
                         "add_subtitles": add_subtitles,
                         "model_name": selected_model,
                         "min_duration": min_duration,
@@ -138,7 +68,7 @@ with tab_upload:
                     res = requests.post(
                         f"{API_VIDEO_URL}/upload", files=files, data=data
                     )
-                    if res.status_code == 200:
+                    if res.status_code == HTTPStatus.OK:
                         st.session_state.task_id = res.json()["task_id"]
                         st.info(f"👉 {T['tab_status']} 탭에서 진행 상황을 확인하세요!")
                         st.toast(f"Task Started: {st.session_state.task_id}")
@@ -154,7 +84,6 @@ with tab_upload:
                 with st.spinner(T["requesting"]):
                     try:
                         opts = {
-                            "use_smart_crop": use_smart_crop,
                             "add_subtitles": add_subtitles,
                             "model_name": selected_model,
                             "min_duration": min_duration,
@@ -162,7 +91,7 @@ with tab_upload:
                         }
                         payload = {"url": url_in, "options": opts}
                         res = requests.post(f"{API_VIDEO_URL}/upload-url", json=payload)
-                        if res.status_code == 200:
+                        if res.status_code == HTTPStatus.OK:
                             st.session_state.task_id = res.json()["task_id"]
                             st.success(
                                 f"✅ {T['started'].format(id=st.session_state.task_id)}"
@@ -184,7 +113,7 @@ with tab_upload:
                         res = requests.post(
                             f"{API_VIDEO_URL}/download-url", json=payload
                         )
-                        if res.status_code == 200:
+                        if res.status_code == HTTPStatus.OK:
                             # Extract filename from header
                             cd = res.headers.get("content-disposition")
                             fname = "downloaded_video.mp4"
@@ -213,7 +142,7 @@ with tab_settings:
         available_models = ["llama3"]
         try:
             res = requests.get(f"{API_URL}/api/v1/models")
-            if res.status_code == 200:
+            if res.status_code == HTTPStatus.OK:
                 available_models = res.json().get("models", ["llama3"])
         except Exception as e:
             st.error(f"Failed to load models: {e}")
@@ -233,9 +162,6 @@ with tab_settings:
     with st.expander(T["proc_opts"], expanded=True):
         col_opts1, col_opts2 = st.columns(2)
         with col_opts1:
-            st.session_state.use_smart_crop = st.checkbox(
-                T["smart_crop"], value=True, help=T["smart_crop_help"]
-            )
             st.session_state.add_subtitles = st.checkbox(
                 T["add_subtitles"], value=False, help=T["add_subtitles_help"]
             )
@@ -265,12 +191,11 @@ with tab_status:
             st.rerun()
 
         p_bar = st.progress(0)
-        col1, col2, col3, col4 = st.columns(4)
+        col1, col2, col3 = st.columns(3)
         step_map = {
             "stt": col1.empty(),
             "llm": col2.empty(),
-            "vision": col3.empty(),
-            "render": col4.empty(),
+            "render": col3.empty(),
         }
         log_area = st.expander("Logs", expanded=True).empty()
 
@@ -284,7 +209,7 @@ with tab_status:
         while is_running:
             try:
                 r = requests.get(f"{API_VIDEO_URL}/status/{t_id}")
-                if r.status_code == 200:
+                if r.status_code == HTTPStatus.OK:
                     d = r.json()
                     status, steps, logs = (
                         d["status"],
@@ -331,6 +256,7 @@ with tab_status:
                     time.sleep(2.0)
             except Exception as e:
                 # Connection error
+                status_text.error(f"Connection error: {e}")
                 time.sleep(2.0)
 
     # 2. Queue List
@@ -339,7 +265,7 @@ with tab_status:
         st.rerun()
     try:
         q_res = requests.get(f"{API_VIDEO_URL}/queue/list")
-        if q_res.status_code == 200:
+        if q_res.status_code == HTTPStatus.OK:
             tasks = q_res.json()
             if not tasks:
                 st.info(T["no_tasks"])
